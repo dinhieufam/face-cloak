@@ -19,6 +19,12 @@ from .masks import attacker_view, ensure_masks, load_face_masks
 
 
 def run_cloak(cfg: dict) -> pd.DataFrame:
+    """Cloak every input image at every ε in `cloak.eps` and return the manifest.
+
+    Rough flow: load images (and face masks if needed) -> build the loss (latent or identity) ->
+    PGD in batches -> quantise to 8 bit -> save PNGs and one manifest row per (image, ε).
+    If `save_random_baseline` is on, a random ±ε image is saved next to each cloak as a control.
+    """
     cc, paths = cfg["cloak"], get_paths(cfg)
     device = env.get_device()
     print(env.describe())
@@ -36,7 +42,9 @@ def run_cloak(cfg: dict) -> pd.DataFrame:
     use_id = loss_kind == "identity"
     if use_id and cc["untargeted"]:
         raise ValueError("cloak.loss=identity and cloak.untargeted are mutually exclusive")
-    no_target = cc["untargeted"] or use_id     # latent columns are then measured against E(x)
+    # Untargeted and identity runs have no target image. Their latent columns in the manifest are then
+    # measured against E(x) (the clean latent) so every experiment still fills the same columns.
+    no_target = cc["untargeted"] or use_id
 
     items = prepare_images(cfg, paths)
     masks = None
@@ -96,6 +104,8 @@ def run_cloak(cfg: dict) -> pd.DataFrame:
                     encode, x, z_tgt, eps, cc["n_iters"], cc["step_frac"], init,
                     mask=m, mask_jitter_px=int(cc["mask_jitter_px"]), momentum=float(cc["momentum"]),
                     untargeted=bool(cc["untargeted"]), rng=rng, objective=obj)
+                # Round to 8-bit before measuring anything: the saved PNG (what gets uploaded) is 8-bit,
+                # so the numbers below describe the file the attacker actually receives.
                 x_adv = quantize(x + delta)
                 with torch.no_grad():
                     z_adv = encode(view(x_adv))
@@ -111,6 +121,7 @@ def run_cloak(cfg: dict) -> pd.DataFrame:
                         L_rnd, D_rnd = latent_mse(z_rnd, z_tgt), latent_mse(z_rnd, z_clean)
                         C_rnd = obj(view(x_rnd)) if use_id else None
             except torch.cuda.OutOfMemoryError:
+                # Halve the batch and retry the same images (`i` has not moved). Give up only at batch size 1.
                 torch.cuda.empty_cache()
                 if bs == 1:
                     raise
@@ -149,8 +160,10 @@ def run_cloak(cfg: dict) -> pd.DataFrame:
                                psnr_random=psnr(x_rnd[j:j + 1], x[j:j + 1]).item())
                     if use_id:
                         row.update(id_cos_random=C_rnd[j].item())
+                # replace any older row for this (image, ε) instead of appending a duplicate
                 rows = [r for r in rows if not (r["img_id"] == b["img_id"] and int(r["eps"]) == eps_int)] + [row]
-            pd.DataFrame(rows).to_csv(manifest, index=False)  # save after every batch
+            # Written after every batch, so a killed Slurm job resumes from here (see the module docstring).
+            pd.DataFrame(rows).to_csv(manifest, index=False)
             histories.setdefault(eps_int, []).append(hist)
 
             i += len(batch)
@@ -173,6 +186,7 @@ def run_cloak(cfg: dict) -> pd.DataFrame:
 
 
 def summarize_cloak(df: pd.DataFrame) -> pd.DataFrame:
+    """Per (source, ε) averages of the manifest, printed by scripts/run_cloak.py as a quick check."""
     agg = {"latent_dist_cloak": "mean", "loss_ratio_cloak": "mean", "psnr_cloak": "mean",
            "linf_255": "max", "img_id": "count"}
     if "latent_dist_random" in df:

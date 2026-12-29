@@ -18,7 +18,6 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-import yaml
 
 import matplotlib
 matplotlib.use("Agg")
@@ -26,7 +25,7 @@ import matplotlib.pyplot as plt  # noqa: E402
 
 from facecloak.config import get_paths, load_config  # noqa: E402
 
-# reference palette (dataviz skill, light mode): series blue/orange, ink, recessive grid
+# Chart colours: blue/orange for data, dark grays for text, a light grid that stays in the background.
 BLUE, ORANGE = "#2a78d6", "#eb6834"
 INK, INK2, MUTED, GRID, SURFACE = "#0b0b0b", "#52514e", "#8a8984", "#e6e5e1", "#fcfcfb"
 plt.rcParams.update({"figure.facecolor": SURFACE, "axes.facecolor": SURFACE, "axes.edgecolor": MUTED,
@@ -34,6 +33,8 @@ plt.rcParams.update({"figure.facecolor": SURFACE, "axes.facecolor": SURFACE, "ax
                      "axes.spines.top": False, "axes.spines.right": False, "font.size": 9})
 
 
+# "Change" column of the main table. Experiments not listed here (C1, C2, ...) take the first sentence of the
+# header comment in their YAML config instead (see change_of).
 CHANGES = {"E0_baseline": "PhotoGuard PGD, gray target (reference)", "E1_pattern_target": "target = colour pattern",
            "E1b_checker_target": "target = 8-px checkerboard", "E2_mask_aware": "loss on attacker's view + mask jitter",
            "E3_momentum": "momentum PGD (μ = 0.9)", "E4_untargeted": "untargeted (push away from E(x))",
@@ -44,7 +45,8 @@ def change_of(exp_dir: Path) -> str:
     """Short description: CHANGES, else the config's header comment ('# C1 (combination): E5 + E3. ...')."""
     if exp_dir.name in CHANGES:
         return CHANGES[exp_dir.name]
-    cfg = json.loads((exp_dir / "cloak_out" / "config.json").read_text()) if (exp_dir / "cloak_out" / "config.json").exists() else {}
+    cfg_json = exp_dir / "cloak_out" / "config.json"
+    cfg = json.loads(cfg_json.read_text()) if cfg_json.exists() else {}
     f = cfg.get("config_file")
     if f and Path(f).exists():
         first = Path(f).read_text().split("\n", 1)[0].lstrip("# ").strip()
@@ -53,6 +55,7 @@ def change_of(exp_dir: Path) -> str:
 
 
 def load_results(exp_dir: Path, tau: float) -> pd.DataFrame:
+    """results.csv of one experiment without the NSFW-flagged rows, re-scored with the report's τ."""
     r = pd.read_csv(exp_dir / "inpaint_out" / "results.csv")
     r = r[~r.nsfw.astype(bool)].copy()
     r["protected"] = (~r.face_found.astype(bool)) | (r.sim < tau)
@@ -60,7 +63,11 @@ def load_results(exp_dir: Path, tau: float) -> pd.DataFrame:
 
 
 def paired_delta(a: pd.DataFrame, b: pd.DataFrame, rng: np.random.Generator):
-    """Δ = mean of sim_b − sim_a (b = reference, a = cloak; > 0 = cloak lowers identity) over matched (img, prompt, seed) pairs with a face in both, and a bootstrap 95% CI."""
+    """Paired Δ = mean(sim_b − sim_a) with a bootstrap 95% CI. Returns (Δ, lo, hi, n_pairs).
+
+    a is the method being tested (e.g. the cloak), b the reference (clean or random). Only (img, prompt, seed)
+    triples with a face found in both are used. Δ > 0 means a lowers identity similarity more than b does.
+    """
     k = ["img_id", "prompt_id", "seed"]
     m = a[k + ["sim"]].merge(b[k + ["sim"]], on=k, suffixes=("_a", "_b")).dropna()
     d = (m.sim_b - m.sim_a).values
@@ -71,10 +78,12 @@ def paired_delta(a: pd.DataFrame, b: pd.DataFrame, rng: np.random.Generator):
 
 
 def fmt(x, nd=3):
+    """Number with `nd` decimals, or an em dash for missing values."""
     return "—" if x is None or (isinstance(x, float) and np.isnan(x)) else f"{x:.{nd}f}"
 
 
 def summarize(name, change, cloak, clean, rnd, man, rng):
+    """One table row for a cloak branch: mean sim, paired Δs, protection rate, and cloak-stage stats from `man`."""
     d_clean = paired_delta(cloak, clean, rng)
     d_rnd = paired_delta(cloak, rnd, rng) if rnd is not None else (np.nan,) * 3 + (0,)
     return dict(exp=name, change=change, n=len(cloak), mean_sim=cloak.sim.mean(),
@@ -87,11 +96,13 @@ def summarize(name, change, cloak, clean, rnd, man, rng):
 
 
 def ref_row(name, df):
+    """Table row for a control branch (clean or random), which has no Δ vs itself."""
     return dict(exp=name, change="", n=len(df), mean_sim=df.sim.mean(), protection_rate=df.protected.mean(),
                 face_rate=df.face_found.mean())
 
 
 def md_table(df: pd.DataFrame, cols: dict) -> str:
+    """Markdown table with columns `cols` ({df column: header}), formatted per column type."""
     head = "| " + " | ".join(cols.values()) + " |\n|" + "---|" * len(cols) + "\n"
     rows = []
     for _, r in df.iterrows():
@@ -120,6 +131,7 @@ MAIN_COLS = {"exp": "ID", "change": "Change", "n": "n", "mean_sim": "mean sim �
 
 
 def bar_figure(main: pd.DataFrame, clean_v, rnd_v, col, xlabel, out, pct=False):
+    """Horizontal bars of `col` for every E*/C* method, with the clean and random levels drawn as lines."""
     d = main[main.exp.str.match(r"^[EC]")].iloc[::-1]
     fig, ax = plt.subplots(figsize=(6.4, 0.42 * len(d) + 1.0))
     ax.barh(d.exp, d[col], color=BLUE, height=0.6, edgecolor=SURFACE, linewidth=2)
@@ -143,6 +155,7 @@ def bar_figure(main: pd.DataFrame, clean_v, rnd_v, col, xlabel, out, pct=False):
 
 
 def convergence_figure(root: Path, exps, out):
+    """Normalised PGD loss curves at ε = 16 for `exps` (latest loss history of each). False if none exist."""
     fig, ax = plt.subplots(figsize=(6, 3.4))
     drawn = 0
     for exp, color in zip(exps, [BLUE, ORANGE]):
@@ -194,19 +207,24 @@ if __name__ == "__main__":
     exps = sorted(p.name for p in root.iterdir() if p.is_dir() and not p.name.startswith("_")
                   and not p.name.endswith("_quick") and (p / "inpaint_out" / "results.csv").exists())
     res = {e: load_results(root / e, tau) for e in exps}
-    nsfw = {e: pd.read_csv(root / e / "inpaint_out" / "results.csv").query("branch == 'cloak'").nsfw.mean() for e in exps}
-    mans = {e: (pd.read_csv(root / e / "cloak_out" / "manifest.csv") if (root / e / "cloak_out" / "manifest.csv").exists()
-                else None) for e in exps}
+    # NSFW rate is taken from the unfiltered results.csv, since load_results drops the flagged rows
+    nsfw = {e: pd.read_csv(root / e / "inpaint_out" / "results.csv").query("branch == 'cloak'").nsfw.mean()
+            for e in exps}
+    mans = {}
+    for e in exps:
+        man_csv = root / e / "cloak_out" / "manifest.csv"
+        mans[e] = pd.read_csv(man_csv) if man_csv.exists() else None
     assert "E0_baseline" in res, f"E0_baseline not finished under {root}"
     e0 = res["E0_baseline"]
     clean0, rnd0 = e0[e0.branch == "clean"], e0[(e0.branch == "random") & (e0.eps == 16)]
 
-    # ---- main table: clean / random references, then every E*/C* experiment's cloak branch at ε=16
+    # ---- main table: clean / random references, then every E*/C* experiment's cloak branch at ε=16.
+    # The clean and random rows come from E0's run; they are the same inputs for every experiment.
+    e0_raw = pd.read_csv(root / "E0_baseline/inpaint_out/results.csv")
     rows = [ref_row("clean", clean0), dict(ref_row("random", rnd0), change="±16/255 sign noise",
                                            delta_vs_clean=paired_delta(rnd0, clean0, rng)[0],
-                                           nsfw_rate=pd.read_csv(root / "E0_baseline/inpaint_out/results.csv")
-                                           .query("branch == 'random'").nsfw.mean())]
-    rows[0]["nsfw_rate"] = pd.read_csv(root / "E0_baseline/inpaint_out/results.csv").query("branch == 'clean'").nsfw.mean()
+                                           nsfw_rate=e0_raw.query("branch == 'random'").nsfw.mean())]
+    rows[0]["nsfw_rate"] = e0_raw.query("branch == 'clean'").nsfw.mean()
     main_order = sorted((e for e in exps if re.match(r"^[EC]", e)), key=lambda e: (e[0] != "E", e))  # E0…E5, then C*
     for e in main_order:
         r = res[e]
@@ -235,7 +253,8 @@ if __name__ == "__main__":
                 "protection_rate": "protection ↑", "psnr_cloak": "PSNR (dB)"}
     if len(robust):
         robust.round(4).to_csv(rep / "tables" / "robustness.csv", index=False)
-    (rep / "tables" / "robustness.md").write_text(md_table(robust, rob_cols) if len(robust) else "_No robustness runs (R_*) found._\n")
+    (rep / "tables" / "robustness.md").write_text(
+        md_table(robust, rob_cols) if len(robust) else "_No robustness runs (R_*) found._\n")
 
     # ---- figures
     figs = {}
@@ -348,6 +367,7 @@ if __name__ == "__main__":
             shutil.copy(src, chart_dir / src.name)
             return f"![{k}]({os.path.relpath(chart_dir / src.name, docs_md.parent)})"
 
+        # The committed copy gets a "do not edit by hand" note in place of the draft line of the template.
         docs_md.write_text(render(docs_link).replace("*CRP II, draft generated from `runs/`.",
                                                      "*CRP II. Generated by `scripts/make_report.py` from `runs/`; do not edit by hand.", 1))
         print(f"Wrote {docs_md} (+ charts in {chart_dir})")

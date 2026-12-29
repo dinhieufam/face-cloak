@@ -3,9 +3,9 @@
     min_δ  cos( F(crop(D(E(x_in)))), F(crop(x)) )        x_in = x+δ, or attacker_view(x+δ, m) with mask_aware
 
 D(E(·)) is the inpainting VAE round trip: the face in an SD inpainting output is VAE-decoded, not pasted back
-(see docs/pipeline.md), so this is the face the attacker's output starts from. F is a PyTorch recognizer that is
-deliberately *different* from the evaluator (UniFace ArcFace, ONNX): FaceNet InceptionResnetV1 trained on
-VGGFace2. A low post-deepfake ArcFace similarity is then evidence of transfer, not of overfitting to the metric.
+(see docs/pipeline.md), so this is the face the attacker's output starts from. F is FaceNet InceptionResnetV1
+trained on VGGFace2. We picked it because it is a different model from the evaluator (UniFace ArcFace, ONNX):
+if ArcFace similarity still drops after the deepfake, the attack transfers, rather than just gaming the metric.
 
 The face crop is a fixed box per image, taken from the MediaPipe FACE_OVAL mask of clean.png (+ margin), so the
 crop never moves with δ. The reference embedding F(crop(x)) is of the clean photo, as in the evaluation.
@@ -78,8 +78,9 @@ def make_identity_objective(encode: Callable, decode: Callable, recognizer: torc
         return F.normalize(e.float(), dim=1)
 
     with torch.no_grad():
-        ref = embed(x_clean)
+        ref = embed(x_clean)     # fixed reference: the clean face, computed once per batch
 
+    # Both embeddings are L2-normalised, so the row-wise dot product is the cosine similarity.
     def objective(x_in: torch.Tensor) -> torch.Tensor:
         return (embed(decode(encode(x_in))) * ref).sum(1)
     return objective

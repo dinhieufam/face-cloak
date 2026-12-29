@@ -10,6 +10,7 @@ import os
 
 import torch
 
+
 def in_colab() -> bool:
     """True inside Google Colab. `FACECLOAK_ENV=colab|local` forces the answer (useful for testing)."""
     forced = os.environ.get("FACECLOAK_ENV")
@@ -23,6 +24,7 @@ def in_colab() -> bool:
 
 
 def get_device() -> str:
+    """Best available device: CUDA, then Apple MPS, then CPU."""
     if torch.cuda.is_available():
         return "cuda"
     if getattr(torch.backends, "mps", None) is not None and torch.backends.mps.is_available():
@@ -56,6 +58,7 @@ def auto_batch_size(device: str) -> int:
 
 
 def describe() -> str:
+    """One-line summary printed at the top of every run, so logs show which machine produced them."""
     dev = get_device()
     gpu = torch.cuda.get_device_name(0) if dev == "cuda" else "-"
     return (f"env={'colab' if in_colab() else 'local'} | device={dev} | gpu={gpu} "

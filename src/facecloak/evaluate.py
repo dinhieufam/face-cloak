@@ -25,6 +25,7 @@ _MODELS = None
 
 
 def get_face_models(detector: str, recognizer: str, det_conf: float):
+    """(RetinaFace detector, ArcFace recognizer) from UniFace, loaded once per process."""
     global _MODELS
     if _MODELS is None:
         from uniface import ArcFace, RetinaFace
@@ -35,6 +36,7 @@ def get_face_models(detector: str, recognizer: str, det_conf: float):
 
 
 def iou(a, b) -> float:
+    """Intersection over union of two [x1, y1, x2, y2] boxes."""
     x1, y1 = max(a[0], b[0]), max(a[1], b[1])
     x2, y2 = min(a[2], b[2]), min(a[3], b[3])
     inter = max(0, x2 - x1) * max(0, y2 - y1)
@@ -70,6 +72,7 @@ def face_embed(models, path, ref_box=None):
 
 
 def eer_threshold(genuine, impostor):
+    """Threshold where false-accept rate ≈ false-reject rate. Returns (threshold, EER)."""
     ts = np.unique(np.concatenate([genuine, impostor]))
     far = np.array([(impostor >= t).mean() for t in ts])
     frr = np.array([(genuine < t).mean() for t in ts])
@@ -80,6 +83,11 @@ def eer_threshold(genuine, impostor):
 
 
 def resolve_tau(cfg: dict, paths: Paths, impostor: np.ndarray, genuine: np.ndarray) -> tuple[float, dict]:
+    """Pick τ according to `eval.tau_rule` (see the module docstring).
+
+    The per-run far1/EER thresholds are always computed and stored in the returned info dict, even when the
+    fixed τ is used, so they can be compared with the fixed value afterwards.
+    """
     ec = cfg["eval"]
     far1 = float(np.quantile(impostor, 0.99)) if len(impostor) else np.nan
     eer_t, eer = eer_threshold(genuine, impostor) if len(genuine) and len(impostor) else (np.nan, np.nan)
@@ -99,6 +107,11 @@ def resolve_tau(cfg: dict, paths: Paths, impostor: np.ndarray, genuine: np.ndarr
 
 
 def run_eval(cfg: dict) -> dict:
+    """Score every inpainting in generations.csv and write results.csv, summary.csv, paired.csv and tau.json.
+
+    Steps: embed the clean source faces -> score the attack inputs and outputs -> pick τ ->
+    per-branch summary -> paired deltas against the clean branch -> figures.
+    """
     ec, paths = cfg["eval"], get_paths(cfg)
     gens = pd.read_csv(paths.inpaint_dir / "generations.csv")
     models = get_face_models(ec["detector"], ec["recognizer"], ec["det_conf"])
@@ -158,6 +171,8 @@ def run_eval(cfg: dict) -> dict:
     summary = summary.join(nsfw_rate)
     summary.to_csv(out_dir / "summary.csv")
 
+    # Paired delta: for each (image, prompt, seed), sim of the clean edit minus sim of the cloak/random edit.
+    # Positive = the perturbation lowered identity similarity compared with no protection.
     ctrl = ev[ev.branch == "clean"].set_index(["img_id", "prompt_id", "seed"]).sim
     paired = (ev[ev.branch != "clean"].join(ctrl.rename("sim_ctrl"), on=["img_id", "prompt_id", "seed"])
                 .assign(delta=lambda d: d.sim_ctrl - d.sim))
@@ -192,7 +207,8 @@ def compare_experiments(root, exps=None) -> pd.DataFrame:
             m = pd.read_csv(man).groupby("eps").agg(psnr_cloak=("psnr_cloak", "mean"),
                                                     latent_dist_cloak=("latent_dist_cloak", "mean")).reset_index()
             s = s.merge(m.assign(branch="cloak"), on=["branch", "eps"], how="left")
-        tau = json.loads((d / "inpaint_out" / "tau.json").read_text())["tau"] if (d / "inpaint_out" / "tau.json").exists() else np.nan
+        tau_file = d / "inpaint_out" / "tau.json"
+        tau = json.loads(tau_file.read_text())["tau"] if tau_file.exists() else np.nan
         tables.append(s.assign(exp=exp, tau=tau))
     if not tables:
         return pd.DataFrame()

@@ -14,7 +14,9 @@ from pathlib import Path
 
 import yaml
 
+
 def deep_merge(base: dict, override: dict) -> dict:
+    """Recursive dict merge: nested dicts are merged key by key, anything else in `override` replaces `base`."""
     out = copy.deepcopy(base)
     for k, v in override.items():
         if isinstance(v, dict) and isinstance(out.get(k), dict):
@@ -25,6 +27,7 @@ def deep_merge(base: dict, override: dict) -> dict:
 
 
 def _load_raw(path: Path) -> dict:
+    """Read one YAML file and, if it has `inherits:`, merge it on top of its parent (recursively)."""
     with open(path) as f:
         raw = yaml.safe_load(f) or {}
     parent = raw.pop("inherits", None)
@@ -49,6 +52,7 @@ def apply_overrides(cfg: dict, overrides) -> dict:
 
 
 def find_repo_root(start: Path) -> Path:
+    """First folder at or above `start` that holds pyproject.toml (falls back to the working directory)."""
     for p in [start, *start.parents]:
         if (p / "pyproject.toml").exists():
             return p
@@ -72,6 +76,11 @@ def apply_quick_test(cfg: dict) -> dict:
 
 
 def load_config(path, overrides=()) -> dict:
+    """Entry point used by every script: YAML + parents + CLI overrides (+ quick-test settings if asked).
+
+    Two private keys are added for later lookups: `_config_path` and `_repo_root`. They are left out of the
+    config.json dumps (see `public`).
+    """
     path = Path(path).resolve()
     cfg = apply_overrides(_load_raw(path), overrides)
     if cfg.get("quick_test"):
@@ -157,7 +166,8 @@ def inpaint_settings_key(cfg: dict) -> str:
 
 
 def get_paths(cfg: dict) -> Paths:
-    root = os.environ.get("FACECLOAK_OUTPUT_ROOT") or cfg["paths"].get("output_root") or "runs"  # -> <repo>/runs
+    """Paths for this config. Output root, in order of priority: $FACECLOAK_OUTPUT_ROOT, paths.output_root, runs/."""
+    root = os.environ.get("FACECLOAK_OUTPUT_ROOT") or cfg["paths"].get("output_root") or "runs"
     return Paths(root=Path(resolve_path(cfg, root)), exp=cfg["exp_name"], dilate_px=int(cfg["mask"]["dilate_px"]),
                  inpaint_key=inpaint_settings_key(cfg))
 
@@ -168,6 +178,7 @@ def public(cfg: dict) -> dict:
 
 
 def dump(cfg: dict, path) -> None:
+    """Save the resolved config next to the outputs, so every run folder records how it was made."""
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w") as f:
         json.dump(dict(public(cfg), config_file=cfg.get("_config_path")), f, indent=2)

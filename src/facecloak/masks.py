@@ -27,7 +27,7 @@ def attacker_view(x01: torch.Tensor, face_mask: torch.Tensor) -> torch.Tensor:
     """What the SD inpainting pipeline feeds its VAE.
 
     diffusers computes `masked_image = init_image * (mask < 0.5)` with `init_image` in [-1, 1], so the
-    regenerated area becomes 0 in [-1, 1], i.e. mid-gray 0.5 in [0, 1] (NOT black).
+    regenerated area becomes 0 in [-1, 1], i.e. mid-gray 0.5 in [0, 1]. Easy to get wrong: it is gray, not black.
     `face_mask` is (B,1,H,W) with 1 = kept face.
     """
     return x01 * face_mask + 0.5 * (1 - face_mask)
@@ -42,6 +42,7 @@ def jitter_mask(face_mask: torch.Tensor, max_px: int, rng: random.Random | None 
         return face_mask
     r = abs(k)
 
+    # Max-pooling with a (2r+1) window dilates a binary mask by r px; pooling the inverse erodes it.
     def pool(t):
         return F.max_pool2d(t, 2 * r + 1, stride=1, padding=r)
 
@@ -59,6 +60,7 @@ _LANDMARKER = None
 
 
 def get_landmarker(model_dir: Path, url: str, min_conf: float):
+    """MediaPipe face landmarker, created once per process (the .task model is downloaded on first use)."""
     global _LANDMARKER
     if _LANDMARKER is None:
         from mediapipe.tasks.python import BaseOptions

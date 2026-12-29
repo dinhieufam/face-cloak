@@ -25,6 +25,7 @@ Encoder = Callable[[torch.Tensor], torch.Tensor]
 
 
 def load_vae(model_id: str, device: str):
+    """Load the VAE of the SD checkpoint, frozen. Only δ is optimised, never the model."""
     from diffusers import AutoencoderKL
     vae = AutoencoderKL.from_pretrained(model_id, subfolder="vae").to(device).eval()
     vae.requires_grad_(False)
@@ -78,11 +79,13 @@ def pgd_encoder_attack(encode: Encoder, x: torch.Tensor, z_tgt: torch.Tensor, ep
         # ‖E(x+δ) − E(x)‖² has exactly zero gradient at δ = 0, so start from a small random point
         init = 0.1 * (torch.rand_like(x) * 2 - 1)
     delta = torch.zeros_like(x) if init is None else init.to(x.device) * eps
-    delta = (x + delta).clamp(0, 1) - x
+    delta = (x + delta).clamp(0, 1) - x        # keep x+δ a valid image from the start
+    # We return the best iterate, not the last one: with mask jitter the loss is noisy from step to step.
     best_delta = delta.clone()
     best_loss = torch.full((x.shape[0],), float("inf"), device=x.device)
     g = torch.zeros_like(x) if momentum > 0 else None
     history = []
+    # n_iters gradient steps, plus one extra pass at the end that only scores the final δ (no gradient).
     for it in range(n_iters + 1):
         last = it == n_iters
         delta.requires_grad_(not last)
@@ -112,13 +115,16 @@ def pgd_encoder_attack(encode: Encoder, x: torch.Tensor, z_tgt: torch.Tensor, ep
             break
         grad, = torch.autograd.grad(sgn * total, delta)
         if g is not None:
+            # MI-FGSM: normalise each image's gradient by its mean |∇| before accumulating,
+            # so images with large gradients do not dominate the momentum buffer.
             g = momentum * g + grad / grad.abs().mean(dim=(1, 2, 3), keepdim=True).clamp_min(1e-12)
             step = g.sign()
         else:
             step = grad.sign()
+        # step size: α0 for the first half, α0/2 until 75%, then α0/4
         alpha = alpha0 * (0.5 if it >= n_iters // 2 else 1.0) * (0.5 if it >= 3 * n_iters // 4 else 1.0)
         with torch.no_grad():
             delta = delta.detach() - alpha * step
-            delta = delta.clamp(-eps, eps)
-            delta = (x + delta).clamp(0, 1) - x
+            delta = delta.clamp(-eps, eps)             # project back onto the L∞ ball
+            delta = (x + delta).clamp(0, 1) - x        # and keep x+δ inside [0, 1]
     return best_delta, torch.stack(history)

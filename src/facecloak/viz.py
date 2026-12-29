@@ -71,6 +71,7 @@ def plot_cloak_sanity(df: pd.DataFrame, paths, roundtrip, device, out, show_eps:
 
 
 def plot_similarity(imp, genuine, ev: pd.DataFrame, summary: pd.DataFrame, tau: float, out) -> None:
+    """Left: similarity histograms (impostor, genuine, cloak, random) with τ marked. Right: protection rate vs ε."""
     fig, ax = plt.subplots(1, 2, figsize=(12, 4))
     bins = np.linspace(-0.3, 1.0, 50)
     if len(imp):

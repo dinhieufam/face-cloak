@@ -26,6 +26,8 @@ from .masks import ensure_masks
 
 
 def build_variants(cfg: dict, paths: Paths) -> pd.DataFrame:
+    """Every attack input for this experiment, read from the cloak manifest: one clean row per image,
+    plus one cloak row (and one random row, if enabled) per (image, ε)."""
     manifest = paths.cloak_dir / "manifest.csv"
     if not manifest.exists():
         raise FileNotFoundError(f"{manifest} not found: run the cloak stage for '{cfg['exp_name']}' first.")
@@ -46,6 +48,8 @@ def build_variants(cfg: dict, paths: Paths) -> pd.DataFrame:
 
 
 def output_path(paths: Paths, v, pid: int, seed: int) -> Path:
+    """Where one inpainting lands. Cloak outputs belong to the experiment; clean and random outputs go to the
+    shared cache, since they are identical for every experiment with the same inpainting settings."""
     tag = v.branch if v.branch == "clean" else f"{v.branch}_eps{v.eps}"
     base = paths.inpaint_dir if v.branch == "cloak" else paths.shared_inpaint
     return base / "outputs" / v.img_id / tag / f"p{pid}_s{seed}.png"
@@ -62,6 +66,8 @@ def jpeg(image: Image.Image, quality: int | None) -> Image.Image:
 
 
 def load_pipeline(cfg: dict, device: str):
+    """SD inpainting pipeline. With `inpaint.keep_safety_checker` (on in base.yaml), flagged outputs come back
+    black; they are recorded in the sidecar JSON and left out of the metrics in evaluate.py."""
     from diffusers import StableDiffusionInpaintPipeline
     extra = {} if cfg["inpaint"]["keep_safety_checker"] else dict(safety_checker=None, requires_safety_checker=False)
     dtype = torch.float16 if (device == "cuda" and cfg["model"]["fp16"]) else torch.float32
@@ -71,6 +77,7 @@ def load_pipeline(cfg: dict, device: str):
 
 
 def run_inpaint(cfg: dict) -> pd.DataFrame:
+    """Generate every missing (input, prompt, seed) inpainting, then rebuild generations.csv from disk."""
     ic, paths = cfg["inpaint"], get_paths(cfg)
     device = env.get_device()
     print(env.describe())
@@ -83,6 +90,7 @@ def run_inpaint(cfg: dict) -> pd.DataFrame:
     masks, _ = ensure_masks(cfg, paths, items)
     variants = variants[variants.img_id.isin(masks)].reset_index(drop=True)
 
+    # One job per (input, prompt) with the seeds still missing, so the missing seeds run as one batch.
     prompt_ids, seeds = list(ic["prompt_ids"]), list(ic["seeds"])
     jobs = []
     for v in variants.itertuples():
@@ -122,6 +130,7 @@ def run_inpaint(cfg: dict) -> pd.DataFrame:
         if device == "cuda":
             torch.cuda.empty_cache()
 
+    # Rebuild the table from the files on disk (not from this run only), so resumed runs list everything.
     rows = []
     for v in variants.itertuples():
         for pid in prompt_ids:

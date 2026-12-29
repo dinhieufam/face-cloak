@@ -65,6 +65,7 @@ def psnr(a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
 
 # ----------------------------------------------------------------------------- dataset
 def read_ids(path: str) -> list[str]:
+    """One id per line; blank lines and lines starting with '#' are ignored."""
     with open(path) as f:
         return [ln.strip() for ln in f if ln.strip() and not ln.startswith("#")]
 
@@ -101,6 +102,7 @@ def fetch_ffhq(kaggle_dataset: str, file_id: str, timeout: float = 90.0, retries
 
 
 def _register(paths: Paths, img_id: str, source: str, size: int, src_path=None, original="") -> dict:
+    """Write clean.png for this image once (square crop + resize) and return its record."""
     clean_path = paths.shared_images / img_id / "clean.png"
     if not clean_path.exists():
         clean_path.parent.mkdir(parents=True, exist_ok=True)
@@ -143,6 +145,7 @@ def prepare_images(cfg: dict, paths: Paths) -> list[dict]:
     if ffhq_ids and not got:
         print("No FFHQ file could be downloaded. Check Kaggle credentials (see docs/setup.md).")
 
+    # Random extra FFHQ ids. Stop after 8 failed downloads in a row so a broken Kaggle setup cannot loop forever.
     n_random = int(dc.get("n_ffhq_random") or 0)
     rng, tried, fails = random.Random(cfg["cloak"]["seed"]), set(got), 0
     target_n = len(got) + n_random
