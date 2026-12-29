@@ -53,6 +53,8 @@ Every experiment is a small YAML file that inherits [`configs/base.yaml`](config
 | E4 | `E4_untargeted.yaml` | push away from E(x) | Is a target needed at all? |
 | E5 | (planned) | identity loss through the VAE | Optimise the metric we evaluate on |
 
+**Latest: C4, a cloak that survives JPEG.** Results, slides, demo and how to continue: [results/c4_jpeg/](results/c4_jpeg/README.md).
+
 Protocol and results table: [docs/experiments.md](docs/experiments.md).
 Full report (method, results, robustness, threat model, limitations): [docs/REPORT.md](docs/REPORT.md),
 regenerated from `runs/` by `python scripts/make_report.py`.

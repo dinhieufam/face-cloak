@@ -22,7 +22,7 @@ def djpeg(x,q):
     return (torch.cat([y+1.402*cr,y-.344136*cb-.714136*cr,y+1.772*cb],1)/255).clamp(0,1)
 
 def main(root,exp,src,ids):
-    import cv2, numpy as np, pandas as pd
+    import cv2, facecloak, numpy as np, pandas as pd
     from PIL import Image
     from facecloak.attacks import load_vae, make_encoder
     from facecloak.config import load_config
@@ -33,7 +33,7 @@ def main(root,exp,src,ids):
     mf=out/"manifest.csv"; rows=pd.read_csv(mf).to_dict("records") if mf.exists() else []; have={r["img_id"] for r in rows if (R/r["cloak_path"]).exists()}
     todo=[i for i in ids if i not in have]; print(f"{len(have)} done, {len(todo)} to do",flush=True)
     if not todo: return
-    c=load_config("/content/face-cloak/configs/base.yaml"); vae=load_vae(c["model"]["id"],dev); enc=make_encoder(vae,dev,True); dec=make_decoder(vae,dev,True); rec,size=load_recognizer("facenet_vggface2",dev)
+    c=load_config(Path(facecloak.__file__).parents[2]/"configs/base.yaml"); vae=load_vae(c["model"]["id"],dev); enc=make_encoder(vae,dev,True); dec=make_decoder(vae,dev,True); rec,size=load_recognizer("facenet_vggface2",dev)
     eps,N=16/255,200
     for i in todo:
         t0=time.time(); rng=random.Random(i); r=man.loc[i].to_dict(); x=load_batch([R/r["clean_path"]],dev); mp=R/f"_shared/masks/dilate0/{i}_face.png"; m=load_face_masks([mp],dev)
