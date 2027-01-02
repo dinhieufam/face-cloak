@@ -75,8 +75,26 @@ def get_landmarker(model_dir: Path, url: str, min_conf: float):
     return _LANDMARKER
 
 
-def face_oval_mask(landmarker, rgb: np.ndarray, dilate_px: int = 0):
-    """rgb: HxWx3 uint8 -> uint8 mask (255 = face to keep), or None if no face is found."""
+def fill_face(points: np.ndarray, h: int, w: int, shape: str = "oval") -> np.ndarray:
+    """(N,2) landmark pixels -> uint8 mask (255 = face).
+
+    "oval": the FACE_OVAL outline (default). On side views it folds into a crescent that misses the nose and mouth.
+    "hull": convex hull of all landmarks, so the nose and mouth are always inside (C5).
+    """
+    import cv2
+    if shape not in ("oval", "hull"):
+        raise ValueError(f"shape must be 'oval' or 'hull', got {shape!r}")
+    pts = points[FACE_OVAL] if shape == "oval" else points
+    pts = np.clip(pts.round(), 0, [w - 1, h - 1]).astype(np.int32)
+    if shape == "hull":
+        pts = cv2.convexHull(pts)
+    mask = np.zeros((h, w), np.uint8)
+    cv2.fillPoly(mask, [pts], 255)
+    return mask
+
+
+def face_oval_mask(landmarker, rgb: np.ndarray, dilate_px: int = 0, shape: str = "oval"):
+    """rgb: HxWx3 uint8 -> uint8 mask (255 = face to keep), or None if no face is found. `shape`: see fill_face."""
     import cv2
     import mediapipe as mp
     h, w = rgb.shape[:2]
@@ -84,10 +102,7 @@ def face_oval_mask(landmarker, rgb: np.ndarray, dilate_px: int = 0):
     if not res.face_landmarks:
         return None
     lm = res.face_landmarks[0]
-    poly = np.array([[lm[i].x * w, lm[i].y * h] for i in FACE_OVAL], dtype=np.float32)
-    poly = np.clip(poly.round(), 0, [w - 1, h - 1]).astype(np.int32)
-    mask = np.zeros((h, w), np.uint8)
-    cv2.fillPoly(mask, [poly], 255)
+    mask = fill_face(np.array([[p.x * w, p.y * h] for p in lm], dtype=np.float32), h, w, shape)
     if dilate_px > 0:
         k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * dilate_px + 1, 2 * dilate_px + 1))
         mask = cv2.dilate(mask, k)

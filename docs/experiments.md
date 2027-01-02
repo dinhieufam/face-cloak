@@ -40,20 +40,19 @@ which is the VAE's downsampling factor. `assets/targets/checker8.png` is a simpl
 *Expectation:* the decoded face gets textured instead of washed out, which should break identity cues more than
 blurring does.
 
+## E1b: checkerboard target (`E1b_checker_target.yaml`, `cloak.target`)
+
+Side ablation of E1: the pure black/white 8-px checkerboard `assets/targets/checker8.png`.
+
 ## E2: optimise the attacker's view (`E2_mask_aware.yaml`, `cloak.mask_aware`, `cloak.mask_jitter_px`)
 
-The loss is computed on `attacker_view(x+δ, m) = (x+δ)·m + 0.5·(1−m)`, which is exactly what the inpainting VAE
-receives (see [pipeline.md](pipeline.md)). Every iteration the mask is randomly dilated or eroded by up to 10 px,
-so the cloak does not depend on one exact mask. The final iterate is evaluated with the true mask.
+The loss is computed on `attacker_view(x+δ, m) = (x+δ)·m + 0.5·(1−m)`, which is exactly what the inpainting VAE receives (see [pipeline.md](pipeline.md)). Every iteration the mask is randomly dilated or eroded by up to 10 px, so the cloak does not depend on one exact mask. The final iteration is evaluated with the true mask.
 
 Notes:
 
-- The gradient outside the face is zero, so δ there stays at its random initial value. This is harmless for the
-  attack but lowers PSNR.
-- `attacker_view(gray) = gray`, so the gray target needs no change. With other targets, the target also passes
-  through `attacker_view` per image; this is handled automatically.
-- Assumption to state in the report: the defender knows the attacker uses a face-oval-style mask. The jitter
-  approximates not knowing the exact mask.
+- The gradient outside the face is zero, so δ there stays at its random initial value. This is harmless for the attack but lowers PSNR.
+- `attacker_view(gray) = gray`, so the gray target needs no change. With other targets, the target also passes through `attacker_view` per image; this is handled automatically.
+- Assumption to state in the report: the defender knows the attacker uses a face-oval-style mask. The jitter approximates not knowing the exact mask.
 
 ## E3: momentum PGD (`E3_momentum.yaml`, `cloak.momentum`)
 
@@ -70,10 +69,6 @@ is reported for every experiment (higher means further from the clean latent).
 
 Alternative to try next: use **another person's face** as the target (a different FFHQ image, passed through
 `attacker_view` with the source image's mask).
-
-## E1b: checkerboard target (`E1b_checker_target.yaml`, `cloak.target`)
-
-Side ablation of E1: the pure black/white 8-px checkerboard `assets/targets/checker8.png`.
 
 ## E5: identity loss through the VAE (`E5_identity.yaml`, `cloak.loss: identity`)
 
